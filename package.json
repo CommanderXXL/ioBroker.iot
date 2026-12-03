@@ -1,6 +1,6 @@
 {
   "name": "iobroker.iot",
-  "version": "7.1.9",
+  "version": "7.1.11",
   "description": "This adapter allows to communicate Amazon Alexa and Google Home with ioBroker.",
   "author": {
     "name": "bluefox",
@@ -34,7 +34,7 @@
     "@alcalzone/release-script-plugin-license": "^5.2.2",
     "@iobroker/build-tools": "^3.0.3",
     "@iobroker/eslint-config": "^2.3.4",
-    "@iobroker/legacy-testing": "^4.0.1",
+    "@iobroker/legacy-testing": "^4.0.2",
     "@iobroker/types": "^7.2.5",
     "@tsconfig/node22": "^22.0.6",
     "@types/aws-iot-device-sdk": "^2.2.9",
@@ -65,10 +65,11 @@
   "scripts": {
     "test:gui": "mocha test/testAdapter.gui.js --exit",
     "test:package": "mocha test/testPackageFiles.js --exit",
-    "test": "npm run test:gui && npm run test:package && npm run test:alexa-v3 && npm run test:google && npm run test:remote && npm run test:connection && npm run test:device",
+    "test": "npm run test:gui && npm run test:package && npm run test:alexa-v3 && npm run test:google && npm run test:remote && npm run test:connection && npm run test:device && npm run test:license",
     "test:remote": "mocha test/testRemote.js --exit",
     "test:connection": "mocha test/testConnectionDiagnostics.js --exit",
     "test:device": "mocha test/testIotDevice.js --exit",
+    "test:license": "mocha test/testLicenseNotice.js --exit",
     "test:integration": "npm run test:gui && npm run test:alexa-v3 && npm run test:google",
     "test:alexa-v3": "mocha --grep AlexaSmartHomeV3 --recursive",
     "test:google": "mocha test/testGoogleHome.js --exit",

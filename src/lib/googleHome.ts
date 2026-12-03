@@ -12,6 +12,8 @@ const RETRY_UNKNOWN_DEVICES_INTERVAL = 10 * 60000; // 10 minutes
 interface TraitDefinition {
     command: string;
     getter?: string;
+    /** The trait has no state at Google (e.g. Scene), so nothing may be reported for it */
+    noState?: boolean;
     defaultAttributes: string;
 }
 
@@ -84,6 +86,7 @@ const traitEnum: Record<string, TraitDefinition> = {
     },
     'action.devices.traits.CameraStream': {
         command: 'cameraStream',
+        noState: true,
         defaultAttributes: `{
             "cameraStreamSupportedProtocols": [
               "hls",
@@ -285,6 +288,7 @@ const traitEnum: Record<string, TraitDefinition> = {
     },
     'action.devices.traits.Reboot': {
         command: 'reboot',
+        noState: true,
         defaultAttributes: '{}',
     },
     'action.devices.traits.RunCycle': {
@@ -293,6 +297,7 @@ const traitEnum: Record<string, TraitDefinition> = {
     },
     'action.devices.traits.Scene': {
         command: 'ActivateScene',
+        noState: true,
         defaultAttributes: `{
             "sceneReversible": true
           }`,
@@ -781,6 +786,17 @@ function toGoogleColor(color: GHColor | undefined): GHQueryColor | undefined {
     }
     const temperatureK = color?.temperature ?? color?.temperatureK;
     return temperatureK !== undefined ? { temperatureK } : undefined;
+}
+
+/** Remembers in customData, which state the trait writes and from which state its value for Google is read */
+function addTraitStates(customData: Record<string, string | undefined>, trait: TraitDefinition, id: string): void {
+    if (trait.command) {
+        customData[`set_${trait.command}`] = id;
+    }
+    // a trait without state (e.g. Scene) is not reported, otherwise Google rejects the whole report
+    if (!trait.noState) {
+        customData[`get_${trait.getter || trait.command}`] = id;
+    }
 }
 
 /** IDs of all states, from which the state of the device for Google is read */
@@ -2037,16 +2053,7 @@ export default class GoogleHome {
             result[id].id = id;
             result[id].otherDeviceIds = [{ deviceId: id }];
             if (snObj?.ghTraits && snObj.ghTraits.length > 0 && snObj.ghTraits[0] && traitEnum[snObj.ghTraits[0]]) {
-                const command = traitEnum[snObj.ghTraits[0]].command;
-                const getter = traitEnum[snObj.ghTraits[0]].getter;
-                if (command) {
-                    result[id].customData[`set_${command}`] = id;
-                }
-                if (getter) {
-                    result[id].customData[`get_${getter}`] = id;
-                } else {
-                    result[id].customData[`get_${command}`] = id;
-                }
+                addTraitStates(result[id].customData, traitEnum[snObj.ghTraits[0]], id);
 
                 Object.keys(traitEnum).forEach(trait => {
                     try {
@@ -2094,16 +2101,7 @@ export default class GoogleHome {
                     result[orgId].conv2GH = { ...result[orgId].conv2GH, ...result[id].conv2GH };
                     result[orgId].conv2iob = { ...result[orgId].conv2iob, ...result[id].conv2iob };
 
-                    const command = traitEnum[snObj.ghTraits[0]].command;
-                    const getter = traitEnum[snObj.ghTraits[0]].getter;
-                    if (command) {
-                        result[orgId].customData[`set_${command}`] = id;
-                    }
-                    if (getter) {
-                        result[orgId].customData[`get_${getter}`] = id;
-                    } else {
-                        result[orgId].customData[`get_${command}`] = id;
-                    }
+                    addTraitStates(result[orgId].customData, traitEnum[snObj.ghTraits[0]], id);
                     this.adapter.log.debug(`[GHOME] ${JSON.stringify(result[orgId])}`);
                     result[id].merged = true;
                 }
@@ -2916,35 +2914,37 @@ export default class GoogleHome {
                         return;
                     }
 
+                    // execute.params is shared by all devices of the command, so it must not be changed
+                    let params = execute.params;
                     if (
-                        (typeof execute.params === 'undefined' ||
+                        (typeof params === 'undefined' ||
                             execute.command === 'action.devices.commands.ActivateScene') &&
                         execute.command
                     ) {
                         const cmd = execute.command.split('.').pop()!;
-                        execute.params = {};
-                        execute.params[cmd] = !execute.params.deactivate;
+                        // e.g. {ActivateScene: false} for "deactivate"
+                        params = { [cmd]: !params?.deactivate };
                     }
 
-                    Object.keys(execute.params).forEach(param => {
+                    Object.keys(params).forEach(param => {
                         const paths: { path: string; val: ioBroker.StateValue }[] = [];
-                        const paramValue = execute.params[param];
+                        const paramValue = params[param];
                         if (paramValue && typeof paramValue === 'object') {
                             Object.keys(paramValue).forEach(subElement => {
                                 if (subElement === 'spectrumRGB' && attrs.set_color_R) {
-                                    const rgb = parseInt(String(execute.params.color?.spectrumRGB)) || 0;
+                                    const rgb = parseInt(String(params.color?.spectrumRGB)) || 0;
                                     paths.push({ path: 'color_R', val: (rgb & 0xff0000) >> 16 });
                                     paths.push({ path: 'color_G', val: (rgb & 0x00ff00) >> 8 });
                                     paths.push({ path: 'color_B', val: rgb & 0x0000ff });
                                 } else if (subElement === 'spectrumRGB' && attrs.set_color_hue) {
-                                    const rgb = parseInt(String(execute.params.color?.spectrumRGB)) || 0;
+                                    const rgb = parseInt(String(params.color?.spectrumRGB)) || 0;
                                     // h and s in 0..1, converted later into the range of the states.
                                     // The brightness stays: Google sets it with its own command.
                                     const { h, s } = rgbToHsv(rgb);
                                     paths.push({ path: 'color_hue', val: h });
                                     paths.push({ path: 'color_saturation', val: s });
                                 } else if (subElement === 'spectrumRGB') {
-                                    const rgb = parseInt(String(execute.params.color?.spectrumRGB)) || 0;
+                                    const rgb = parseInt(String(params.color?.spectrumRGB)) || 0;
                                     paths.push({
                                         path: 'color_spectrumRGB',
                                         val: `#${`000000${rgb.toString(16)}`.slice(-6)}`,
@@ -2964,7 +2964,7 @@ export default class GoogleHome {
                             }
                         }
 
-                        const googleVal = param === 'color' ? toGoogleColor(execute.params.color) : paramValue;
+                        const googleVal = param === 'color' ? toGoogleColor(params.color) : paramValue;
                         paths.forEach(element => {
                             const targetSetId = attrs[`set_${element.path}`];
                             if (!targetSetId) {
