@@ -1,6 +1,6 @@
 {
   "name": "iobroker.iot",
-  "version": "7.1.11",
+  "version": "7.1.12",
   "description": "This adapter allows to communicate Amazon Alexa and Google Home with ioBroker.",
   "author": {
     "name": "bluefox",
@@ -25,7 +25,7 @@
     "@iobroker/adapter-core": "^3.4.3",
     "@iobroker/type-detector": "^6.2.0",
     "aws-iot-device-sdk": "^2.2.16",
-    "axios": "^1.21.0",
+    "axios": "^1.22.0",
     "mime-types": "^3.0.2"
   },
   "devDependencies": {
@@ -36,17 +36,17 @@
     "@iobroker/eslint-config": "^2.3.4",
     "@iobroker/legacy-testing": "^4.0.2",
     "@iobroker/types": "^7.2.5",
-    "@tsconfig/node22": "^22.0.6",
+    "@tsconfig/node22": "^22.0.7",
     "@types/aws-iot-device-sdk": "^2.2.9",
     "@types/mime-types": "^3.0.1",
     "@types/node": "^22.20.5",
     "ajv": "^8.20.0",
     "ajv-draft-04": "^1.0.0",
     "ajv-formats": "^3.0.1",
-    "blockly": "^13.4.0",
+    "blockly": "^13.5.0",
     "colorette": "^2.0.20",
     "esbuild": "^0.28.2",
-    "puppeteer": "^25.16.0",
+    "puppeteer": "^26.0.0",
     "typescript": "~6.0.3"
   },
   "bugs": {
@@ -65,11 +65,12 @@
   "scripts": {
     "test:gui": "mocha test/testAdapter.gui.js --exit",
     "test:package": "mocha test/testPackageFiles.js --exit",
-    "test": "npm run test:gui && npm run test:package && npm run test:alexa-v3 && npm run test:google && npm run test:remote && npm run test:connection && npm run test:device && npm run test:license",
+    "test": "npm run test:gui && npm run test:package && npm run test:alexa-v3 && npm run test:google && npm run test:remote && npm run test:connection && npm run test:device && npm run test:license && npm run test:state-usages",
     "test:remote": "mocha test/testRemote.js --exit",
     "test:connection": "mocha test/testConnectionDiagnostics.js --exit",
     "test:device": "mocha test/testIotDevice.js --exit",
     "test:license": "mocha test/testLicenseNotice.js --exit",
+    "test:state-usages": "mocha test/testStateUsages.js --exit",
     "test:integration": "npm run test:gui && npm run test:alexa-v3 && npm run test:google",
     "test:alexa-v3": "mocha --grep AlexaSmartHomeV3 --recursive",
     "test:google": "mocha test/testGoogleHome.js --exit",
