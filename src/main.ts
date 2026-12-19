@@ -18,6 +18,8 @@ import { AppNotifications } from './lib/appNotifications';
 import type { IotAdapterConfig } from './lib/types';
 import { MAX_IOT_MESSAGE_LENGTH, packMessage } from './lib/iotMessage';
 import { licenseNotice } from './lib/licenseNotice';
+import { healthFindings } from './lib/health';
+import { confirmAppSetting, confirmAppSettings } from './lib/appSettings';
 import {
     alexaDevices,
     alisaDevices,
@@ -44,6 +46,16 @@ const RETRY_DELAYS_MS = [
     45_000, // Fifth retry: 45 seconds
 ];
 const MAX_RETRY_DELAY_MS = 60_000; // Cap at 60 seconds for all subsequent retries
+// Errors of the network (e.g. during an internet outage): logged only as warning
+const NETWORK_ERRORS = [
+    'EAI_AGAIN',
+    'ENOTFOUND',
+    'ECONNRESET',
+    'ECONNREFUSED',
+    'ETIMEDOUT',
+    'EHOSTUNREACH',
+    'ENETUNREACH',
+];
 
 // How long to wait for the MQTT DISCONNECT packet to be flushed before the socket is destroyed.
 // Must stay below "stopTimeout" in io-package.json, so the adapter can still close the connection on unload.
@@ -70,6 +82,8 @@ class IotAdapter extends Adapter {
     private caCert: Buffer | null = null;
     private validTill: string | null = null; // null - never read, "--" - user has no license, ISO date string - valid till
     private validTillLastQuery: number = 0;
+    /** iobroker.pro rejected the user or the password: reported to the system health of admin until a connection works */
+    private loginRejected = false;
     private alertReported = false;
     public login: string = '';
     private password: string = '';
@@ -127,6 +141,12 @@ class IotAdapter extends Adapter {
                     } catch (e) {
                         this.log.error(`Cannot send message to app: ${e}`);
                     }
+                }
+                // a title, expiry or priority of the messages to the app is taken over at once
+                try {
+                    await confirmAppSetting(this, id, state);
+                } catch (e) {
+                    this.log.warn(`Cannot confirm ${id}: ${e}`);
                 }
 
                 if (state) {
@@ -306,6 +326,22 @@ class IotAdapter extends Adapter {
                         case 'updateValidTill':
                             await this.readValidTill(true);
                             this.sendTo(obj.from, obj.command, this.validTill, obj.callback);
+                            break;
+
+                        case 'getHealth':
+                            // the system health of admin: from what is known, without asking the cloud
+                            if (obj.callback) {
+                                this.sendTo(
+                                    obj.from,
+                                    obj.command,
+                                    healthFindings({
+                                        validTill: this.validTill,
+                                        loginRejected: this.loginRejected,
+                                        accountShared: this.connectionDiagnostics.isAccountShared(),
+                                    }),
+                                    obj.callback,
+                                );
+                            }
                             break;
 
                         case 'getServiceEndpoint':
@@ -769,6 +805,7 @@ class IotAdapter extends Adapter {
 
     onConnect(clientId: string): void {
         const restored = this.connectionDiagnostics.onConnect();
+        this.loginRejected = false;
         if (restored) {
             this.log.info(`Connection restored ${restored}`);
         }
@@ -848,6 +885,7 @@ class IotAdapter extends Adapter {
         } catch (error) {
             if (error.response) {
                 if (error.response.status === 401) {
+                    this.loginRejected = true;
                     this.log.error(`Cannot create URL key because of invalid user or password`);
                 }
 
@@ -932,6 +970,7 @@ class IotAdapter extends Adapter {
         } catch (error) {
             if (error.response) {
                 if (error.response.status === 401) {
+                    this.loginRejected = true;
                     this.log.error('Cannot fetch connection certificates because of invalid user or password');
                 } else {
                     this.log.error(`Cannot fetch connection certificates: ${JSON.stringify(error.response.data)}`);
@@ -1308,7 +1347,9 @@ class IotAdapter extends Adapter {
         }
         this.restartTimer = setTimeout(() => {
             this.restartTimer = null;
-            void this.startDevice(clientId, login, password, retry);
+            this.startDevice(clientId, login, password, retry).catch(error =>
+                this.log.error(`Cannot restart IoT communication: ${error?.message || error}`),
+            );
         }, delayMs);
     }
 
@@ -1402,7 +1443,8 @@ class IotAdapter extends Adapter {
                 this.log.error(`Cannot fetch validTill: ${response.status} ${response.statusText}`);
             }
         } catch (error) {
-            this.log.error(`Cannot fetch validTill: ${error}`);
+            // e.g. "fetch failed" during an internet outage: the cached value stays valid
+            this.log.warn(`Cannot fetch validTill: ${error}`);
         }
     }
 
@@ -1460,6 +1502,25 @@ class IotAdapter extends Adapter {
                 baseReconnectTimeMs: 5000,
                 keepalive: IOT_KEEPALIVE_SEC,
             });
+            // first of all: an "error" event without a listener terminates the adapter
+            this.device.on('error', error => {
+                const errorTxt =
+                    ((error as Error)?.message && JSON.stringify((error as Error).message)) || JSON.stringify(error);
+                this.connectionDiagnostics.onError(errorTxt);
+                // Network errors are expected during an internet outage and are repeated on every attempt
+                if (NETWORK_ERRORS.some(code => errorTxt.includes(code))) {
+                    this.log.warn(`Error by device connection: ${errorTxt}`);
+                } else {
+                    this.log.error(`Error by device connection: ${errorTxt}`);
+                }
+
+                // restart the iot device if DNS cannot be resolved
+                if (errorTxt.includes('EAI_AGAIN') || errorTxt.includes('ENOTFOUND')) {
+                    const retryDelay = this.getRetryDelay(retry);
+                    this.logRetryAttempt(retryDelay, `DNS name of ${this.config.cloudUrl} cannot be resolved`, false);
+                    this.scheduleRestart(retryDelay, clientId, login, password, retry + 1);
+                }
+            });
             this.remote?.registerDevice(this.device);
 
             this.device.subscribe(`command/${clientId}/#`);
@@ -1479,19 +1540,6 @@ class IotAdapter extends Adapter {
             emitter.on('end', () => this.log.debug('Connection ended'));
             emitter.on('packetsend', (packet: MqttPacket) => this.connectionDiagnostics.onPacketSend(packet));
             emitter.on('packetreceive', () => this.connectionDiagnostics.onPacketReceive());
-            this.device.on('error', error => {
-                const errorTxt =
-                    ((error as Error)?.message && JSON.stringify((error as Error).message)) || JSON.stringify(error);
-                this.connectionDiagnostics.onError(errorTxt);
-                this.log.error(`Error by device connection: ${errorTxt}`);
-
-                // restart the iot device if DNS cannot be resolved
-                if (errorTxt.includes('EAI_AGAIN')) {
-                    const retryDelay = this.getRetryDelay(retry);
-                    this.logRetryAttempt(retryDelay, `DNS name of ${this.config.cloudUrl} cannot be resolved`, true);
-                    this.scheduleRestart(retryDelay, clientId, login, password, retry + 1);
-                }
-            });
 
             this.device.on('message', async (topic: string, request: string | Buffer): Promise<void> => {
                 this.log.debug(`Request ${topic}`);
@@ -1843,6 +1891,11 @@ class IotAdapter extends Adapter {
         this.appNotifications = new AppNotifications(this, this.lang);
         await this.appNotifications.init();
 
+        // A message to the app needs only the login, not the connection to the cloud or the URL key, which may fail
+        // below: else the messages stayed unconfirmed then
+        await this.subscribeStatesAsync('app.message');
+        await confirmAppSettings(this);
+
         this.config.allowedServices = ((this.config.allowedServices as string) || '')
             .split(/[,\s]+/)
             .map(s => s.trim())
@@ -2002,8 +2055,6 @@ class IotAdapter extends Adapter {
 
         this.yandexAlisa?.setLanguage(this.lang);
         await this.yandexAlisa?.updateDevices();
-
-        await this.subscribeStatesAsync('app.message');
     }
 }
 
