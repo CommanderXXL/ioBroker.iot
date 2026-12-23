@@ -417,6 +417,10 @@ setState('iot.0.app.message', JSON.stringify({
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
+### 7.2.2 (2026-12-23)
+- (@GermanBluefox) The state `text2command.0.text` is no longer reported to admin as used when text2command is not installed
+- (@GermanBluefox) text2command set to disabled is no longer reported as usage of `text2command._.text` (#1323)
+
 ### 7.2.1 (2026-12-18)
 - (@GermanBluefox) The adapter does not crash anymore if the DNS name of the cloud cannot be resolved during an internet outage (#1325)
 
@@ -431,9 +435,6 @@ setState('iot.0.app.message', JSON.stringify({
 - (@GermanBluefox) The selected tab in the settings is visible again with the modern light theme of admin
 - (@GermanBluefox) Updated packages
 - (@GermanBluefox) admin shows which states Alexa, Google Home and Alice use (message `getStateUsages`)
-
-### 7.1.11 (2026-12-02)
-- (@GermanBluefox) A license that has ended is not reported as "about to expire" anymore, but as expired
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)
 
